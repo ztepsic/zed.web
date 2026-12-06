@@ -30,7 +30,7 @@ runs:
   using: "composite"
   steps:
     - name: Setup .NET
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6
       with:
         dotnet-version: ${{inputs.dotnet-version}}
 
@@ -103,7 +103,7 @@ runs:
           --output "${{ github.workspace }}/${{inputs.output-dir}}"
 
     - name: Upload mutation report
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{inputs.artifact-name}}
         path: ${{inputs.output-dir}}/reports
