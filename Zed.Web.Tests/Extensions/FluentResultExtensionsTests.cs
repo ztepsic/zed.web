@@ -371,6 +371,89 @@ namespace Zed.Web.Tests.Extensions {
             Assert.Equal("/api/resource", problemDetails.Instance);
         }
 
+        // ---- Result<T> ----
+
+        [Fact]
+        public void ToProblemDetailsResult_Returns_NotFoundObjectResult_For_Failed_Generic_Result_With_HttpStatusCodeAppError() {
+            // Arrange
+            mockFactory
+                .Setup(f => f.CreateProblemDetails(
+                    It.IsAny<HttpContext>(),
+                    (int)HttpStatusCode.NotFound,
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>()))
+                .Returns(new ProblemDetails { Status = (int)HttpStatusCode.NotFound });
+
+            Result<int> result = Result.Fail<int>(new HttpStatusCodeAppError(HttpStatusCode.NotFound, "Not found."));
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            Assert.IsType<NotFoundObjectResult>(actionResult);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Returns_Validation_Errors_For_Failed_Generic_Result_With_ValidationError() {
+            // Arrange
+            Result<string> result = Result.Fail<string>(new ValidationError("Name", "Name is required."));
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            Assert.IsType<BadRequestObjectResult>(actionResult);
+            var problemDetails = Assert.IsType<ValidationProblemDetails>(actionResult.Value);
+            Assert.Equal(new[] { "Name is required." }, problemDetails.Errors["Name"]);
+        }
+
+        // ---- Error precedence ----
+
+        [Fact]
+        public void ToProblemDetailsResult_Prefers_HttpStatusCodeAppError_Over_ValidationError() {
+            // Arrange
+            mockFactory
+                .Setup(f => f.CreateProblemDetails(
+                    It.IsAny<HttpContext>(),
+                    (int)HttpStatusCode.NotFound,
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>(),
+                    It.IsAny<string?>()))
+                .Returns(new ProblemDetails { Status = (int)HttpStatusCode.NotFound });
+
+            var result = Result.Fail(new List<IError> {
+                new ValidationError("Name", "Name is required."),
+                new HttpStatusCodeAppError(HttpStatusCode.NotFound, "Not found.")
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            Assert.IsType<NotFoundObjectResult>(actionResult);
+            Assert.IsNotType<ValidationProblemDetails>(actionResult.Value);
+        }
+
+        // ---- Nested errors ----
+
+        [Fact]
+        public void ToProblemDetailsResult_Ignores_HttpStatusCodeAppError_Nested_In_Error_Reasons() {
+            // Arrange
+            var nested = new HttpStatusCodeAppError(HttpStatusCode.NotFound, "Not found.");
+            var result = Result.Fail(new Error("Outer error.").CausedBy(nested));
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.IsNotType<NotFoundObjectResult>(actionResult);
+            Assert.True(problemDetails.Extensions.ContainsKey("error"));
+        }
+
         #endregion
     }
 }

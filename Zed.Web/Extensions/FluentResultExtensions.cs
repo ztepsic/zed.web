@@ -24,7 +24,7 @@ namespace Zed.Web.Extensions {
         /// <param name="httpContext">The current HTTP context.</param>
         /// <returns>An <see cref="ObjectResult"/> representing the failed result.</returns>
         /// <exception cref="InvalidOperationException">Thrown when <paramref name="result"/> is successful.</exception>
-        public static ObjectResult ToProblemDetailsResult(this Result result, ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext) {
+        public static ObjectResult ToProblemDetailsResult(this IResultBase result, ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext) {
             ArgumentNullException.ThrowIfNull(result);
             ArgumentNullException.ThrowIfNull(problemDetailsFactory);
             ArgumentNullException.ThrowIfNull(httpContext);
@@ -35,9 +35,12 @@ namespace Zed.Web.Extensions {
 
             ProblemDetails problemDetails;
 
-            if (result.HasError<HttpStatusCodeAppError>(out var httpStatusCodeErrors)) {
+            var httpStatusCodeErrors = result.Errors.OfType<HttpStatusCodeAppError>().ToList();
+            var validationErrors = result.Errors.OfType<ValidationError>().ToList();
+
+            if (httpStatusCodeErrors.Count > 0) {
                 problemDetails = CreateHttpStatusCodeProblemDetails(problemDetailsFactory, httpContext, result, httpStatusCodeErrors);
-            } else if (result.HasError<ValidationError>(out var validationErrors)) {
+            } else if (validationErrors.Count > 0) {
                 problemDetails = CreateValidationProblemDetails(problemDetailsFactory, httpContext, validationErrors);
             } else {
                 problemDetails = CreateProblemDetails(problemDetailsFactory, httpContext, result);
@@ -53,19 +56,6 @@ namespace Zed.Web.Extensions {
             };
         }
 
-        /// <summary>
-        /// Converts a failed <see cref="Result{T}"/> into an <see cref="ObjectResult"/> containing problem details.
-        /// </summary>
-        /// <typeparam name="T">The type of the result value.</typeparam>
-        /// <param name="result">The result to convert.</param>
-        /// <param name="problemDetailsFactory">The factory used to create problem details instances.</param>
-        /// <param name="httpContext">The current HTTP context.</param>
-        /// <returns>An <see cref="ObjectResult"/> representing the failed result.</returns>
-        public static ObjectResult ToProblemDetailsResult<T>(this Result<T> result, ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext) {
-            ArgumentNullException.ThrowIfNull(result);
-            return result.ToResult().ToProblemDetailsResult(problemDetailsFactory, httpContext);
-        }
-
         #endregion
 
         #region Methods
@@ -77,7 +67,7 @@ namespace Zed.Web.Extensions {
         /// <param name="httpContext">The current HTTP context.</param>
         /// <param name="result">The failed result.</param>
         /// <returns>A <see cref="ProblemDetails"/> instance containing the result errors.</returns>
-        private static ProblemDetails CreateProblemDetails(ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext, Result result) {
+        private static ProblemDetails CreateProblemDetails(ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext, IResultBase result) {
             var problemDetails = problemDetailsFactory.CreateProblemDetails(httpContext);
             problemDetails.Extensions.Add(ErrorExtension, result.Errors);
             return problemDetails;
@@ -121,7 +111,7 @@ namespace Zed.Web.Extensions {
         private static ProblemDetails CreateHttpStatusCodeProblemDetails(
             ProblemDetailsFactory problemDetailsFactory,
             HttpContext httpContext,
-            Result result,
+            IResultBase result,
             IEnumerable<HttpStatusCodeAppError> httpStatusCodeErrors) {
 
             var httpStatusCodeError = httpStatusCodeErrors.First();
@@ -131,7 +121,8 @@ namespace Zed.Web.Extensions {
                 statusCode: httpStatusCodeError.Code,
                 detail: httpStatusCodeError.Message);
 
-            if (result.HasError(x => x.GetType() != typeof(HttpStatusCodeAppError), out var errors)) {
+            var errors = result.Errors.Where(x => x.GetType() != typeof(HttpStatusCodeAppError)).ToList();
+            if (errors.Count > 0) {
                 problemDetails.Extensions.Add(ErrorExtension, errors);
             }
 
