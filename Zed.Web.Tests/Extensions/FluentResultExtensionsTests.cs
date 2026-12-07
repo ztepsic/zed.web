@@ -318,14 +318,49 @@ namespace Zed.Web.Tests.Extensions {
             Assert.IsType<NotFoundObjectResult>(actionResult);
             var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
             Assert.True(problemDetails.Extensions.ContainsKey("error"));
-            var errors = Assert.IsAssignableFrom<IEnumerable<IError>>(problemDetails.Extensions["error"]);
-            Assert.Contains(extraError, errors);
+            var errors = Assert.IsAssignableFrom<IEnumerable<ProblemDetailsError>>(problemDetails.Extensions["error"]);
+            Assert.Equal([new ProblemDetailsError(extraError.Message)], errors);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Adds_Only_Message_And_Code_Of_AppError_To_Extension() {
+            // Arrange
+            var appError = new AppError(42, "Quota exceeded.", new Error("Internal cause."));
+            appError.Metadata.Add("Secret", "connection string");
+            var result = Result.Fail(new List<IError> {
+                new HttpStatusCodeAppError(HttpStatusCode.NotFound, "Not found."),
+                appError
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            var errors = Assert.IsAssignableFrom<IEnumerable<ProblemDetailsError>>(problemDetails.Extensions["error"]);
+            Assert.Equal([new ProblemDetailsError("Quota exceeded.", 42)], errors);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Leaves_Out_ExceptionalErrors_From_Extension() {
+            // Arrange
+            var result = Result.Fail(new List<IError> {
+                new HttpStatusCodeAppError(HttpStatusCode.NotFound, "Not found."),
+                new ExceptionalError(new InvalidOperationException("Server=db;Password=secret"))
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.False(problemDetails.Extensions.ContainsKey("error"));
         }
 
         // ---- Generic error mapping ----
 
         [Fact]
-        public void ToProblemDetailsResult_Populates_Error_Extension_For_Generic_Errors() {
+        public void ToProblemDetailsResult_Does_Not_Add_Error_Extension_For_Generic_Errors() {
             // Arrange
             var result = Result.Fail("Something went wrong.");
 
@@ -334,7 +369,20 @@ namespace Zed.Web.Tests.Extensions {
 
             // Assert
             var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
-            Assert.True(problemDetails.Extensions.ContainsKey("error"));
+            Assert.False(problemDetails.Extensions.ContainsKey("error"));
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Does_Not_Expose_Exception_Of_AppError_Caused_By_Exception() {
+            // Arrange
+            var result = Result.Fail(new AppError(1, "Saving failed.", new InvalidOperationException("Server=db;Password=secret")));
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.Empty(problemDetails.Extensions);
         }
 
         // ---- Instance population ----
@@ -451,7 +499,7 @@ namespace Zed.Web.Tests.Extensions {
             // Assert
             var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
             Assert.IsNotType<NotFoundObjectResult>(actionResult);
-            Assert.True(problemDetails.Extensions.ContainsKey("error"));
+            Assert.False(problemDetails.Extensions.ContainsKey("error"));
         }
 
         #endregion

@@ -23,6 +23,15 @@ namespace Zed.Web.Extensions {
         /// <param name="problemDetailsFactory">The factory used to create problem details instances.</param>
         /// <param name="httpContext">The current HTTP context.</param>
         /// <returns>An <see cref="ObjectResult"/> representing the failed result.</returns>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>An <see cref="HttpStatusCodeAppError"/> sets the status and the detail. The result's other errors go
+        /// into the <c>error</c> extension as <see cref="ProblemDetailsError"/>s: message and code only.</item>
+        /// <item><see cref="ValidationError"/>s give a 400 <see cref="ValidationProblemDetails"/>.</item>
+        /// <item>Any other error gives a 500 without error details.</item>
+        /// </list>
+        /// Errors created from an exception, and every error's metadata and causes, never reach the response.
+        /// </remarks>
         /// <exception cref="InvalidOperationException">Thrown when <paramref name="result"/> is successful.</exception>
         public static ObjectResult ToProblemDetailsResult(this IResultBase result, ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext) {
             ArgumentNullException.ThrowIfNull(result);
@@ -43,7 +52,7 @@ namespace Zed.Web.Extensions {
             } else if (validationErrors.Count > 0) {
                 problemDetails = CreateValidationProblemDetails(problemDetailsFactory, httpContext, validationErrors);
             } else {
-                problemDetails = CreateProblemDetails(problemDetailsFactory, httpContext, result);
+                problemDetails = CreateProblemDetails(problemDetailsFactory, httpContext);
             }
 
             problemDetails.Instance = $"{httpContext?.Request?.Path}{httpContext?.Request?.QueryString}";
@@ -63,15 +72,29 @@ namespace Zed.Web.Extensions {
         /// <summary>
         /// Creates a default <see cref="ProblemDetails"/> instance for a failed result.
         /// </summary>
+        /// <remarks>
+        /// The response carries no error details: an error the application didn't map to a status is
+        /// unexpected, and its message can describe server internals.
+        /// </remarks>
         /// <param name="problemDetailsFactory">The factory used to create problem details instances.</param>
         /// <param name="httpContext">The current HTTP context.</param>
-        /// <param name="result">The failed result.</param>
-        /// <returns>A <see cref="ProblemDetails"/> instance containing the result errors.</returns>
-        private static ProblemDetails CreateProblemDetails(ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext, IResultBase result) {
-            var problemDetails = problemDetailsFactory.CreateProblemDetails(httpContext);
-            problemDetails.Extensions.Add(ErrorExtension, result.Errors);
-            return problemDetails;
-        }
+        /// <returns>A <see cref="ProblemDetails"/> instance without error details.</returns>
+        private static ProblemDetails CreateProblemDetails(ProblemDetailsFactory problemDetailsFactory, HttpContext httpContext)
+            => problemDetailsFactory.CreateProblemDetails(httpContext);
+
+        /// <summary>
+        /// Converts errors to what the client may see: the message and the application error code of each one.
+        /// </summary>
+        /// <remarks>
+        /// Errors created from an exception (<see cref="ExceptionalError"/>) are left out, and so are every
+        /// error's metadata and causes.
+        /// </remarks>
+        /// <param name="errors">The errors to convert.</param>
+        /// <returns>The errors as the client sees them.</returns>
+        private static List<ProblemDetailsError> ToProblemDetailsErrors(IEnumerable<IError> errors)
+            => [.. errors
+                .Where(error => error is not ExceptionalError)
+                .Select(error => new ProblemDetailsError(error.Message ?? string.Empty, (error as AppError)?.Code))];
 
         /// <summary>
         /// Creates a <see cref="ValidationProblemDetails"/> instance from validation errors.
@@ -121,7 +144,7 @@ namespace Zed.Web.Extensions {
                 statusCode: httpStatusCodeError.Code,
                 detail: httpStatusCodeError.Message);
 
-            var errors = result.Errors.Where(x => x.GetType() != typeof(HttpStatusCodeAppError)).ToList();
+            var errors = ToProblemDetailsErrors(result.Errors.Where(x => x.GetType() != typeof(HttpStatusCodeAppError)));
             if (errors.Count > 0) {
                 problemDetails.Extensions.Add(ErrorExtension, errors);
             }
