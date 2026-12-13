@@ -485,6 +485,101 @@ namespace Zed.Web.Tests.Extensions {
             Assert.IsNotType<ValidationProblemDetails>(actionResult.Value);
         }
 
+        // ---- Transport-neutral errors ----
+
+        /// <summary>Provides each transport-neutral error with the status code it maps to.</summary>
+        public static TheoryData<IError, int> NeutralErrors => new()
+        {
+            { new NotFoundError("Game not found."), StatusCodes.Status404NotFound },
+            { new ConflictError("Game already exists."), StatusCodes.Status409Conflict },
+            { new ForbiddenError("Not your game."), StatusCodes.Status403Forbidden }
+        };
+
+        [Theory]
+        [MemberData(nameof(NeutralErrors))]
+        public void ToProblemDetailsResult_Maps_Neutral_Error_To_Status_And_Detail(IError error, int expectedStatusCode) {
+            // Arrange
+            var result = Result.Fail(error);
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            Assert.Equal(expectedStatusCode, actionResult.StatusCode);
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.Equal(expectedStatusCode, problemDetails.Status);
+            Assert.Equal(error.Message, problemDetails.Detail);
+            Assert.False(problemDetails.Extensions.ContainsKey("error"));
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Returns_NotFoundObjectResult_For_NotFoundError() {
+            // Arrange
+            var result = Result.Fail(new NotFoundError("Game not found."));
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            Assert.IsType<NotFoundObjectResult>(actionResult);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Prefers_HttpStatusCodeAppError_Over_Neutral_Error() {
+            // Arrange
+            var result = Result.Fail(new List<IError> {
+                new NotFoundError(7, "Game not found."),
+                new HttpStatusCodeAppError(HttpStatusCode.Conflict, "Conflict.")
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.Equal(StatusCodes.Status409Conflict, problemDetails.Status);
+            var errors = Assert.IsAssignableFrom<IEnumerable<ProblemDetailsError>>(problemDetails.Extensions["error"]);
+            Assert.Equal([new ProblemDetailsError("Game not found.", 7)], errors);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Prefers_Neutral_Error_Over_ValidationError() {
+            // Arrange
+            var result = Result.Fail(new List<IError> {
+                new ValidationError("Name", "Name is required."),
+                new ForbiddenError("Not your game.")
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.Equal(StatusCodes.Status403Forbidden, problemDetails.Status);
+            Assert.Equal("Not your game.", problemDetails.Detail);
+            var errors = Assert.IsAssignableFrom<IEnumerable<ProblemDetailsError>>(problemDetails.Extensions["error"]);
+            Assert.Equal([new ProblemDetailsError("Name is required.")], errors);
+        }
+
+        [Fact]
+        public void ToProblemDetailsResult_Uses_First_Neutral_Error_And_Adds_The_Others_To_Extension() {
+            // Arrange
+            var result = Result.Fail(new List<IError> {
+                new ConflictError("Game already exists."),
+                new NotFoundError("Publisher not found.")
+            });
+
+            // Act
+            var actionResult = result.ToProblemDetailsResult(mockFactory.Object, httpContext);
+
+            // Assert
+            var problemDetails = Assert.IsType<ProblemDetails>(actionResult.Value);
+            Assert.Equal(StatusCodes.Status409Conflict, problemDetails.Status);
+            Assert.Equal("Game already exists.", problemDetails.Detail);
+            var errors = Assert.IsAssignableFrom<IEnumerable<ProblemDetailsError>>(problemDetails.Extensions["error"]);
+            Assert.Equal([new ProblemDetailsError("Publisher not found.")], errors);
+        }
+
         // ---- Nested errors ----
 
         [Fact]

@@ -25,9 +25,11 @@ namespace Zed.Web.Extensions {
         /// <returns>An <see cref="ObjectResult"/> representing the failed result.</returns>
         /// <remarks>
         /// <list type="bullet">
-        /// <item>An <see cref="HttpStatusCodeAppError"/> sets the status and the detail. The result's other errors go
-        /// into the <c>error</c> extension as <see cref="ProblemDetailsError"/>s: message and code only.</item>
-        /// <item><see cref="ValidationError"/>s give a 400 <see cref="ValidationProblemDetails"/>.</item>
+        /// <item>An <see cref="HttpStatusCodeAppError"/> sets the status and the detail. Without one, the first
+        /// transport-neutral error does: <see cref="NotFoundError"/> gives 404, <see cref="ConflictError"/> 409 and
+        /// <see cref="ForbiddenError"/> 403. The result's other errors go into the <c>error</c> extension as
+        /// <see cref="ProblemDetailsError"/>s: message and code only.</item>
+        /// <item>Otherwise, <see cref="ValidationError"/>s give a 400 <see cref="ValidationProblemDetails"/>.</item>
         /// <item>Any other error gives a 500 without error details.</item>
         /// </list>
         /// Errors created from an exception, and every error's metadata and causes, never reach the response.
@@ -44,11 +46,12 @@ namespace Zed.Web.Extensions {
 
             ProblemDetails problemDetails;
 
-            var httpStatusCodeErrors = result.Errors.OfType<HttpStatusCodeAppError>().ToList();
+            var statusCodeError = result.Errors.OfType<HttpStatusCodeAppError>().FirstOrDefault<IError>()
+                ?? result.Errors.FirstOrDefault(error => GetNeutralErrorStatusCode(error) is not null);
             var validationErrors = result.Errors.OfType<ValidationError>().ToList();
 
-            if (httpStatusCodeErrors.Count > 0) {
-                problemDetails = CreateHttpStatusCodeProblemDetails(problemDetailsFactory, httpContext, result, httpStatusCodeErrors);
+            if (statusCodeError is not null) {
+                problemDetails = CreateStatusCodeProblemDetails(problemDetailsFactory, httpContext, result, statusCodeError);
             } else if (validationErrors.Count > 0) {
                 problemDetails = CreateValidationProblemDetails(problemDetailsFactory, httpContext, validationErrors);
             } else {
@@ -124,27 +127,42 @@ namespace Zed.Web.Extensions {
         }
 
         /// <summary>
-        /// Creates a <see cref="ProblemDetails"/> instance using the first HTTP status code error found in the result.
+        /// Gets the HTTP status code of a transport-neutral error, or <see langword="null"/> for any other error.
+        /// </summary>
+        /// <param name="error">The error to map.</param>
+        /// <returns>The HTTP status code, or <see langword="null"/>.</returns>
+        private static int? GetNeutralErrorStatusCode(IError error) => error switch {
+            NotFoundError => StatusCodes.Status404NotFound,
+            ConflictError => StatusCodes.Status409Conflict,
+            ForbiddenError => StatusCodes.Status403Forbidden,
+            _ => null
+        };
+
+        /// <summary>
+        /// Creates a <see cref="ProblemDetails"/> instance whose status and detail come from an error that maps to a status code.
         /// </summary>
         /// <param name="problemDetailsFactory">The factory used to create problem details instances.</param>
         /// <param name="httpContext">The current HTTP context.</param>
         /// <param name="result">The failed result.</param>
-        /// <param name="httpStatusCodeErrors">The HTTP status code errors associated with the result.</param>
-        /// <returns>A <see cref="ProblemDetails"/> instance populated from the HTTP status code error.</returns>
-        private static ProblemDetails CreateHttpStatusCodeProblemDetails(
+        /// <param name="statusCodeError">An <see cref="HttpStatusCodeAppError"/> or a transport-neutral error.</param>
+        /// <returns>A <see cref="ProblemDetails"/> instance populated from <paramref name="statusCodeError"/>.</returns>
+        private static ProblemDetails CreateStatusCodeProblemDetails(
             ProblemDetailsFactory problemDetailsFactory,
             HttpContext httpContext,
             IResultBase result,
-            IEnumerable<HttpStatusCodeAppError> httpStatusCodeErrors) {
+            IError statusCodeError) {
 
-            var httpStatusCodeError = httpStatusCodeErrors.First();
+            var statusCode = statusCodeError is HttpStatusCodeAppError httpStatusCodeError
+                ? httpStatusCodeError.Code
+                : GetNeutralErrorStatusCode(statusCodeError);
 
             var problemDetails = problemDetailsFactory.CreateProblemDetails(
                 httpContext,
-                statusCode: httpStatusCodeError.Code,
-                detail: httpStatusCodeError.Message);
+                statusCode: statusCode,
+                detail: statusCodeError.Message);
 
-            var errors = ToProblemDetailsErrors(result.Errors.Where(x => x.GetType() != typeof(HttpStatusCodeAppError)));
+            var errors = ToProblemDetailsErrors(result.Errors.Where(x =>
+                !ReferenceEquals(x, statusCodeError) && x.GetType() != typeof(HttpStatusCodeAppError)));
             if (errors.Count > 0) {
                 problemDetails.Extensions.Add(ErrorExtension, errors);
             }
