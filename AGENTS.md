@@ -37,12 +37,14 @@ Legacy code (`_old/`) contains the original ASP.NET MVC 5 implementation with ad
 # Build
 dotnet build
 
-# Run tests
+# Run tests (Microsoft.Testing.Platform mode, set in global.json)
 dotnet test
 
-# Run tests with coverage
-dotnet test /p:CollectCoverage=true
+# Run tests with coverage (coverlet.MTP)
+dotnet test --coverlet --coverlet-output-format cobertura
 ```
+
+`dotnet test` runs in Microsoft.Testing.Platform mode, so pass a project with `--project <path>`, not as a positional argument, and use the xunit.v3 and coverlet.MTP switches (`dotnet test --help` lists them), not VSTest options such as `--logger`. Stryker also runs the tests on Microsoft.Testing.Platform, set in `stryker-config.json`.
 
 ## Test Conventions
 
